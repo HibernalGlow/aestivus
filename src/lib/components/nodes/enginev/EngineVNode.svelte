@@ -77,6 +77,7 @@
   
   let copied = $state(false);
   let layoutRenderer = $state<any>(undefined);
+  let visibleCount = $state(50); // 当前可见数量（无限滚动）
   
   // 派生状态 - 使用 Set 便于操作
   let selectedIdsSet = $derived(new Set(ns.selectedIds));
@@ -103,13 +104,14 @@
         ns.filteredWallpapers = [...ns.wallpapers];
         ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers);
         ns.phase = 'ready';
+        visibleCount = 50;
         log(`✅ 扫描完成: ${ns.wallpapers.length} 个壁纸`);
       } else { ns.phase = 'error'; log(`❌ ${r.message}`); }
     } catch (e) { ns.phase = 'error'; log(`❌ ${e}`); }
   }
 
-  function applyFilters() { ns.filteredWallpapers = filterWallpapers(ns.wallpapers, ns.filters); ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); log(`🔍 过滤: ${ns.filteredWallpapers.length}/${ns.wallpapers.length}`); }
-  function clearFilters() { ns.filters = { ...DEFAULT_FILTERS }; ns.filteredWallpapers = [...ns.wallpapers]; ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); log('🗑️ 已清空过滤条件'); }
+  function applyFilters() { ns.filteredWallpapers = filterWallpapers(ns.wallpapers, ns.filters); ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log(`🔍 过滤: ${ns.filteredWallpapers.length}/${ns.wallpapers.length}`); }
+  function clearFilters() { ns.filters = { ...DEFAULT_FILTERS }; ns.filteredWallpapers = [...ns.wallpapers]; ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log('🗑️ 已清空过滤条件'); }
 
   async function handleRename() {
     const targets = selectedIdsSet.size > 0 ? ns.filteredWallpapers.filter(w => selectedIdsSet.has(w.workshop_id)) : ns.filteredWallpapers;
@@ -172,8 +174,19 @@
   }
   function selectAll() { ns.selectedIds = ns.filteredWallpapers.map(w => w.workshop_id); }
   function clearSelection() { ns.selectedIds = []; }
-  function clear() { ns.wallpapers = []; ns.filteredWallpapers = []; ns.selectedIds = []; ns.stats = { ...DEFAULT_STATS }; ns.phase = 'idle'; log('🗑️ 已清空'); }
+  function clear() { ns.wallpapers = []; ns.filteredWallpapers = []; ns.selectedIds = []; ns.stats = { ...DEFAULT_STATS }; ns.phase = 'idle'; visibleCount = 50; log('🗑️ 已清空'); }
   async function copyLogs() { try { await navigator.clipboard.writeText(ns.logs.join('\n')); copied = true; setTimeout(() => copied = false, 2000); } catch {} }
+
+  // 无限滚动：滚动到底部时加载更多
+  function handleGalleryScroll(e: Event) {
+    const el = e.target as HTMLElement;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 100) {
+      const total = ns.filteredWallpapers.length;
+      if (visibleCount < total) {
+        visibleCount = Math.min(visibleCount + 50, total);
+      }
+    }
+  }
 </script>
 
 <!-- 路径输入区块 -->
@@ -309,6 +322,7 @@
   {@const gridStyle = ns.gridColumns === 0 
     ? `grid-template-columns: repeat(auto-fill, minmax(${isFullscreenRender ? '150px' : '80px'}, 1fr))` 
     : `grid-template-columns: repeat(${ns.gridColumns}, 1fr)`}
+  {@const displayedWallpapers = ns.filteredWallpapers.slice(0, visibleCount)}
   <div class="h-full flex flex-col overflow-hidden">
     <div class="flex items-center justify-between cq-padding border-b bg-muted/30 shrink-0">
       <span class="font-semibold cq-text flex items-center gap-2"><Grid3X3 class="cq-icon text-purple-500" />壁纸列表</span>
@@ -327,15 +341,16 @@
         </Button>
       </div>
     </div>
-    <div class="flex-1 overflow-y-auto cq-padding">
+    <div class="flex-1 overflow-y-auto cq-padding" onscroll={handleGalleryScroll}>
       {#if ns.filteredWallpapers.length > 0}
         {#if ns.viewMode === 'grid'}
+          <p class="cq-text-sm text-muted-foreground mb-2">💡 点击卡片可选中/取消选中</p>
           <div class="grid cq-gap" style={gridStyle}>
-            {#each ns.filteredWallpapers.slice(0, 50) as wallpaper}
+            {#each displayedWallpapers as wallpaper}
               {@const isSelected = selectedIdsSet.has(wallpaper.workshop_id)}
               {@const ratingInfo = getRatingInfo(wallpaper.content_rating)}
               {@const previewUrl = getPreviewUrl(wallpaper, apiBase)}
-              <button class="cq-rounded border text-left transition-all hover:bg-muted/50 overflow-hidden {isSelected ? 'border-primary bg-primary/10 ring-2 ring-primary/30' : 'border-border'}" onclick={() => toggleSelect(wallpaper.workshop_id)}>
+              <button class="cq-rounded border text-left transition-all hover:bg-muted/50 overflow-hidden {isSelected ? 'border-primary bg-primary/10 ring-2 ring-primary/30' : 'border-border'}" onclick={() => toggleSelect(wallpaper.workshop_id)} title="点击选中">
                 <div class="aspect-video bg-muted/50 relative overflow-hidden">
                   {#if previewUrl}<img src={previewUrl} alt={wallpaper.title || wallpaper.folder_name} class="w-full h-full object-cover" loading="lazy" onerror={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />{:else}<div class="w-full h-full flex items-center justify-center"><Image class="w-8 h-8 text-muted-foreground/30" /></div>{/if}
                   <div class="absolute top-1 right-1 px-1.5 py-0.5 rounded cq-text-sm bg-black/60 text-white">{wallpaper.wallpaper_type}</div>
@@ -350,7 +365,7 @@
           </div>
         {:else}
           <div class="cq-space-sm">
-            {#each ns.filteredWallpapers.slice(0, 100) as wallpaper}
+            {#each displayedWallpapers as wallpaper}
               {@const isSelected = selectedIdsSet.has(wallpaper.workshop_id)}
               {@const ratingInfo = getRatingInfo(wallpaper.content_rating)}
               {@const previewUrl = getPreviewUrl(wallpaper, apiBase)}
@@ -365,7 +380,11 @@
             {/each}
           </div>
         {/if}
-        {#if ns.filteredWallpapers.length > (ns.viewMode === 'grid' ? 50 : 100)}<div class="text-center cq-text text-muted-foreground py-4">显示前 {ns.viewMode === 'grid' ? 50 : 100} 项，共 {ns.filteredWallpapers.length} 项</div>{/if}
+        {#if visibleCount < ns.filteredWallpapers.length}
+          <div class="text-center cq-text text-muted-foreground py-4">已显示 {visibleCount} / {ns.filteredWallpapers.length} 项，向下滚动加载更多</div>
+        {:else if ns.filteredWallpapers.length > 50}
+          <div class="text-center cq-text text-muted-foreground py-4">已显示全部 {ns.filteredWallpapers.length} 项</div>
+        {/if}
       {:else}<div class="text-center text-muted-foreground py-8 cq-text">扫描后显示壁纸列表</div>{/if}
     </div>
   </div>

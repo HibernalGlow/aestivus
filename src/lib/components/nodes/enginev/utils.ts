@@ -46,6 +46,17 @@ export interface FilterOptions {
   tags: string[];
 }
 
+/** 排序选项 */
+export type SortField = 'none' | 'size' | 'title' | 'created_time' | 'modified_time';
+export type SortOrder = 'asc' | 'desc';
+
+export interface SortConfig {
+  field: SortField;
+  order: SortOrder;
+}
+
+export const DEFAULT_SORT: SortConfig = { field: 'none', order: 'desc' };
+
 /** 统计信息 */
 export interface EngineVStats {
   total: number;
@@ -198,6 +209,23 @@ export function filterWallpapers(wallpapers: WallpaperItem[], filters: FilterOpt
     if (filters.tags.length > 0 && !filters.tags.some(tag => w.tags.includes(tag))) return false;
     return true;
   });
+}
+
+export function sortWallpapers(wallpapers: WallpaperItem[], sort: SortConfig): WallpaperItem[] {
+  if (sort.field === 'none') return wallpapers;
+  const sorted = [...wallpapers];
+  const dir = sort.order === 'asc' ? 1 : -1;
+  sorted.sort((a, b) => {
+    let cmp = 0;
+    switch (sort.field) {
+      case 'size': cmp = a.size - b.size; break;
+      case 'title': cmp = (a.title || '').localeCompare(b.title || ''); break;
+      case 'created_time': cmp = (a.created_time || '').localeCompare(b.created_time || ''); break;
+      case 'modified_time': cmp = (a.modified_time || '').localeCompare(b.modified_time || ''); break;
+    }
+    return cmp * dir;
+  });
+  return sorted;
 }
 
 export function getAllTags(wallpapers: WallpaperItem[]): string[] {

@@ -35,6 +35,7 @@ class EngineVInput(AdapterInput):
     desc_max_length: int = Field(default=18, description="描述截断长度")
     name_max_length: int = Field(default=120, description="名称最大长度")
     dry_run: bool = Field(default=True, description="模拟执行")
+    permanent: bool = Field(default=False, description="永久删除（否则移入回收站）")
     copy_mode: bool = Field(default=False, description="复制模式（保留原文件）")
     target_path: str = Field(default="", description="复制模式的目标路径")
     # export 参数
@@ -364,7 +365,8 @@ class EngineVAdapter(BaseAdapter):
             
             success_count, failed_count, results = self._service.delete(
                 input_data.workshop_ids,
-                dry_run=input_data.dry_run
+                dry_run=input_data.dry_run,
+                permanent=input_data.permanent if hasattr(input_data, 'permanent') else False
             )
             
             if on_progress:

@@ -19,12 +19,12 @@
   import { 
     LoaderCircle, FolderOpen, Clipboard, Download,
     Filter, Pencil, Grid3X3, List, Copy, Check,
-    Image, RefreshCw, Trash2, RotateCcw
+    Image, RefreshCw, Trash2, RotateCcw, ArrowUpDown
   } from '@lucide/svelte';
   import {
-    type WallpaperItem, type FilterOptions, type EngineVStats, type RenameConfig, type Phase, type EngineVState,
-    getPhaseBorderClass, getRatingInfo, formatSize, calculateStats, filterWallpapers, getPreviewUrl,
-    DEFAULT_STATS, DEFAULT_FILTERS, DEFAULT_RENAME_CONFIG
+    type WallpaperItem, type FilterOptions, type EngineVStats, type RenameConfig, type Phase, type EngineVState, type SortConfig,
+    getPhaseBorderClass, getRatingInfo, formatSize, calculateStats, filterWallpapers, sortWallpapers, getPreviewUrl,
+    DEFAULT_STATS, DEFAULT_FILTERS, DEFAULT_RENAME_CONFIG, DEFAULT_SORT
   } from './utils';
   import { getApiV1Url } from '$lib/stores/backend';
   
@@ -52,6 +52,7 @@
     filteredWallpapers: WallpaperItem[];
     stats: EngineVStats;
     filters: FilterOptions;
+    sort: SortConfig;
     renameConfig: RenameConfig;
     selectedIds: string[];
     viewMode: 'grid' | 'list';
@@ -67,6 +68,7 @@
     filteredWallpapers: [],
     stats: { ...DEFAULT_STATS },
     filters: { ...DEFAULT_FILTERS },
+    sort: { ...DEFAULT_SORT },
     renameConfig: { ...DEFAULT_RENAME_CONFIG },
     selectedIds: [],
     viewMode: 'grid',
@@ -94,6 +96,15 @@
 
   async function pastePath() { try { ns.workshopPath = (await navigator.clipboard.readText()).trim(); } catch (e) { log(`粘贴失败: ${e}`); } }
 
+  async function openInExplorer(path: string) {
+    try {
+      const resp = await fetch(`${apiBase}/open-path?path=${encodeURIComponent(path)}`, { method: 'POST' });
+      const data = await resp.json();
+      if (data.success) log(`📂 已打开: ${path}`);
+      else log(`❌ 打开失败: ${data.detail || '未知错误'}`);
+    } catch (e) { log(`❌ 打开失败: ${e}`); }
+  }
+
   async function handleScan() {
     if (!ns.workshopPath.trim()) { log('❌ 请输入工坊路径'); return; }
     ns.phase = 'scanning'; log(`🔍 扫描: ${ns.workshopPath}`);
@@ -101,7 +112,7 @@
       const r = await api.executeNode('enginev', { action: 'scan', workshop_path: ns.workshopPath }) as any;
       if (r.success && r.data) {
         ns.wallpapers = r.data.wallpapers || [];
-        ns.filteredWallpapers = [...ns.wallpapers];
+        ns.filteredWallpapers = sortWallpapers([...ns.wallpapers], ns.sort);
         ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers);
         ns.phase = 'ready';
         visibleCount = 50;
@@ -110,8 +121,10 @@
     } catch (e) { ns.phase = 'error'; log(`❌ ${e}`); }
   }
 
-  function applyFilters() { ns.filteredWallpapers = filterWallpapers(ns.wallpapers, ns.filters); ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log(`🔍 过滤: ${ns.filteredWallpapers.length}/${ns.wallpapers.length}`); }
-  function clearFilters() { ns.filters = { ...DEFAULT_FILTERS }; ns.filteredWallpapers = [...ns.wallpapers]; ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log('🗑️ 已清空过滤条件'); }
+  function applyFilters() { ns.filteredWallpapers = sortWallpapers(filterWallpapers(ns.wallpapers, ns.filters), ns.sort); ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log(`🔍 过滤: ${ns.filteredWallpapers.length}/${ns.wallpapers.length}`); }
+  function clearFilters() { ns.filters = { ...DEFAULT_FILTERS }; ns.filteredWallpapers = sortWallpapers([...ns.wallpapers], ns.sort); ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers); visibleCount = 50; log('🗑️ 已清空过滤条件'); }
+  function applySort() { ns.filteredWallpapers = sortWallpapers(filterWallpapers(ns.wallpapers, ns.filters), ns.sort); visibleCount = 50; }
+  function toggleSortOrder() { ns.sort.order = ns.sort.order === 'asc' ? 'desc' : 'asc'; applySort(); }
 
   async function handleRename() {
     const targets = selectedIdsSet.size > 0 ? ns.filteredWallpapers.filter(w => selectedIdsSet.has(w.workshop_id)) : ns.filteredWallpapers;
@@ -174,7 +187,7 @@
   }
   function selectAll() { ns.selectedIds = ns.filteredWallpapers.map(w => w.workshop_id); }
   function clearSelection() { ns.selectedIds = []; }
-  function clear() { ns.wallpapers = []; ns.filteredWallpapers = []; ns.selectedIds = []; ns.stats = { ...DEFAULT_STATS }; ns.phase = 'idle'; visibleCount = 50; log('🗑️ 已清空'); }
+  function clear() { ns.wallpapers = []; ns.filteredWallpapers = []; ns.selectedIds = []; ns.stats = { ...DEFAULT_STATS }; ns.sort = { ...DEFAULT_SORT }; ns.phase = 'idle'; visibleCount = 50; log('🗑️ 已清空'); }
   async function copyLogs() { try { await navigator.clipboard.writeText(ns.logs.join('\n')); copied = true; setTimeout(() => copied = false, 2000); } catch {} }
 
   // 无限滚动：滚动到底部时加载更多
@@ -231,6 +244,22 @@
       <Button variant="ghost" size="sm" class="cq-button-sm" onclick={clearFilters}>
         <Trash2 class="cq-icon-sm" />
       </Button>
+    </div>
+    <!-- 排序控件 -->
+    <div class="flex items-center cq-gap-sm">
+      <ArrowUpDown class="cq-icon-sm text-muted-foreground shrink-0" />
+      <select bind:value={ns.sort.field} onchange={applySort} class="cq-select rounded-md border bg-background px-2 flex-1 cq-text-sm">
+        <option value="none">默认排序</option>
+        <option value="size">按大小</option>
+        <option value="title">按标题</option>
+        <option value="created_time">按创建时间</option>
+        <option value="modified_time">按修改时间</option>
+      </select>
+      {#if ns.sort.field !== 'none'}
+        <Button variant="ghost" size="sm" class="cq-button-sm px-1.5" onclick={toggleSortOrder} title={ns.sort.order === 'asc' ? '升序 ↑' : '降序 ↓'}>
+          <span class="cq-text-sm">{ns.sort.order === 'asc' ? '↑' : '↓'}</span>
+        </Button>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -354,11 +383,14 @@
                 <div class="aspect-video bg-muted/50 relative overflow-hidden">
                   {#if previewUrl}<img src={previewUrl} alt={wallpaper.title || wallpaper.folder_name} class="w-full h-full object-cover" loading="lazy" onerror={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />{:else}<div class="w-full h-full flex items-center justify-center"><Image class="w-8 h-8 text-muted-foreground/30" /></div>{/if}
                   <div class="absolute top-1 right-1 px-1.5 py-0.5 rounded cq-text-sm bg-black/60 text-white">{wallpaper.wallpaper_type}</div>
+                  <div class="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white hover:bg-black/80 transition-colors cursor-pointer" onclick={(e: MouseEvent) => { e.stopPropagation(); openInExplorer(wallpaper.path); }} onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); openInExplorer(wallpaper.path); } }} title="在资源管理器中打开" role="button" tabindex="0">
+                    <FolderOpen class="w-3 h-3" />
+                  </div>
                   {#if isSelected}<div class="absolute top-1 left-1 w-5 h-5 rounded-full bg-primary flex items-center justify-center"><Check class="w-3 h-3 text-primary-foreground" /></div>{/if}
                 </div>
                 <div class="cq-padding">
                   <div class="cq-text font-medium truncate" title={wallpaper.title}>{wallpaper.title || wallpaper.folder_name}</div>
-                  <div class="flex items-center gap-2 mt-1 cq-text-sm text-muted-foreground"><span class={ratingInfo.color}>{ratingInfo.name}</span><span class="truncate">{wallpaper.workshop_id}</span></div>
+                  <div class="flex items-center gap-2 mt-1 cq-text-sm text-muted-foreground"><span class={ratingInfo.color}>{ratingInfo.name}</span><span class="truncate">{wallpaper.workshop_id}</span><span class="ml-auto">{formatSize(wallpaper.size)}</span></div>
                 </div>
               </button>
             {/each}
@@ -375,7 +407,7 @@
                   {#if previewUrl}<img src={previewUrl} alt={wallpaper.title || wallpaper.folder_name} class="w-full h-full object-cover" loading="lazy" onerror={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />{:else}<div class="w-full h-full flex items-center justify-center"><Image class="w-4 h-4 text-muted-foreground/30" /></div>{/if}
                 </div>
                 <div class="flex-1 min-w-0"><div class="cq-text font-medium truncate">{wallpaper.title || wallpaper.folder_name}</div><div class="cq-text-sm text-muted-foreground truncate">{wallpaper.path}</div></div>
-                <div class="flex items-center gap-2 cq-text-sm shrink-0"><span class={ratingInfo.color}>{ratingInfo.name}</span><span class="text-muted-foreground">{wallpaper.wallpaper_type}</span><span class="text-muted-foreground">{formatSize(wallpaper.size)}</span></div>
+                <div class="flex items-center gap-2 cq-text-sm shrink-0"><span class={ratingInfo.color}>{ratingInfo.name}</span><span class="text-muted-foreground">{wallpaper.wallpaper_type}</span><span class="text-muted-foreground">{formatSize(wallpaper.size)}</span><span class="p-0.5 rounded hover:bg-muted transition-colors cursor-pointer" onclick={(e: MouseEvent) => { e.stopPropagation(); openInExplorer(wallpaper.path); }} onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); openInExplorer(wallpaper.path); } }} title="在资源管理器中打开" role="button" tabindex="0"><FolderOpen class="w-3.5 h-3.5 text-muted-foreground" /></span></div>
               </button>
             {/each}
           </div>

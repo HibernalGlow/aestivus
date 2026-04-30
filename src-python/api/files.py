@@ -5,6 +5,7 @@
 
 import io
 import sys
+import subprocess
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -251,3 +252,31 @@ async def get_wallpaper_preview(
             return FileResponse(path=preview_path, media_type=mime_type or "image/gif")
     
     raise HTTPException(status_code=404, detail=f"未找到预览图: {workshop_id}")
+
+
+@router.post("/open-path")
+async def open_path_in_explorer(path: str = Query(..., description="要打开的本地路径")):
+    """
+    在系统文件管理器中打开指定路径
+    
+    Windows: 使用 explorer 打开文件夹或选中文件
+    macOS: 使用 open / Finder
+    Linux: 使用 xdg-open
+    """
+    target = Path(path)
+    
+    if not target.exists():
+        raise HTTPException(status_code=404, detail=f"路径不存在: {path}")
+    
+    try:
+        if sys.platform == 'win32':
+            # explorer /select,<path> 会打开文件夹并选中该文件/文件夹
+            subprocess.Popen(f'explorer /select,"{target.resolve()}"')
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', '-R', str(target)])
+        else:
+            # Linux: 打开所在目录
+            subprocess.Popen(['xdg-open', str(target.parent if target.is_file() else target)])
+        return {"success": True, "message": f"已打开: {path}"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"打开失败: {e}")

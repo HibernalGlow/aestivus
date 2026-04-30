@@ -124,6 +124,33 @@
     } catch (e) { ns.phase = 'error'; log(`❌ ${e}`); }
   }
 
+  async function handleDelete() {
+    const targets = selectedIdsSet.size > 0 ? ns.filteredWallpapers.filter(w => selectedIdsSet.has(w.workshop_id)) : ns.filteredWallpapers;
+    if (targets.length === 0) { log('❌ 无可删除项，请先选中壁纸'); return; }
+    if (!confirm(`确定要删除 ${targets.length} 个壁纸文件夹吗？${ns.renameConfig.dryRun ? '\n（当前为模拟模式，不会实际删除）' : '\n⚠️ 此操作不可恢复！'}`)) return;
+    
+    ns.phase = 'renaming';
+    log(`${ns.renameConfig.dryRun ? '🔍 模拟' : '⚠️ 执行'}删除 ${targets.length} 项...`);
+    try {
+      const r = await api.executeNode('enginev', { action: 'delete', workshop_ids: targets.map(w => w.workshop_id), dry_run: ns.renameConfig.dryRun }) as any;
+      if (r.success) {
+        ns.phase = 'completed';
+        log(`✅ 删除完成: 成功 ${r.data?.success_count || 0}, 失败 ${r.data?.failed_count || 0}`);
+        // 如果实际删除了，从列表中移除已删除项
+        if (!ns.renameConfig.dryRun && r.data?.results) {
+          const deletedIds = new Set(r.data.results.filter((item: any) => item.status === 'deleted').map((item: any) => item.workshop_id));
+          if (deletedIds.size > 0) {
+            ns.wallpapers = ns.wallpapers.filter(w => !deletedIds.has(w.workshop_id));
+            ns.filteredWallpapers = ns.filteredWallpapers.filter(w => !deletedIds.has(w.workshop_id));
+            ns.selectedIds = ns.selectedIds.filter(id => !deletedIds.has(id));
+            ns.stats = calculateStats(ns.wallpapers, ns.filteredWallpapers);
+          }
+        }
+      }
+      else { ns.phase = 'error'; log(`❌ ${r.message}`); }
+    } catch (e) { ns.phase = 'error'; log(`❌ ${e}`); }
+  }
+
   async function exportData(format: 'json' | 'paths') {
     const targets = selectedIdsSet.size > 0 ? ns.filteredWallpapers.filter(w => selectedIdsSet.has(w.workshop_id)) : ns.filteredWallpapers;
     if (targets.length === 0) { log('❌ 无可导出项'); return; }
@@ -228,6 +255,11 @@
     <Button class="w-full cq-button flex-1" onclick={handleRename} disabled={isRunning || ns.stats.filtered === 0}>
       {#if ns.phase === 'renaming'}<LoaderCircle class="cq-icon mr-1 animate-spin" />{:else}<Pencil class="cq-icon mr-1" />{/if}
       <span>重命名</span>
+    </Button>
+    <!-- 删除按钮 -->
+    <Button variant="destructive" class="w-full cq-button-sm" onclick={handleDelete} disabled={isRunning || selectedIdsSet.size === 0}>
+      <Trash2 class="cq-icon mr-1" />
+      <span>删除选中 ({selectedIdsSet.size})</span>
     </Button>
     <!-- 导出按钮 -->
     <div class="flex cq-gap">

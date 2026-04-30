@@ -1,12 +1,13 @@
 """
 enginev 适配器
-Wallpaper Engine 工坊管理工具 - 支持扫描、过滤、预览、批量重命名
+Wallpaper Engine 工坊管理工具 - 支持扫描、过滤、预览、批量重命名、删除
 
 完整流程：
 1. scan: 扫描工坊目录，读取 project.json
 2. filter: 按条件过滤壁纸
 3. rename: 批量重命名文件夹
-4. export: 导出数据
+4. delete: 删除选中的壁纸文件夹
+5. export: 导出数据
 """
 
 from pathlib import Path
@@ -22,7 +23,7 @@ class EngineVInput(AdapterInput):
     # 覆盖基类的 path 字段，设为可选
     path: str = Field(default="", description="输入路径（兼容基类）")
     # 操作类型
-    action: str = Field(default="scan", description="操作类型: scan, filter, rename, export")
+    action: str = Field(default="scan", description="操作类型: scan, filter, rename, delete, export")
     # scan 参数
     workshop_path: str = Field(default="", description="工坊目录路径")
     max_workers: int = Field(default=4, description="并发扫描线程数")
@@ -112,6 +113,8 @@ class EngineVAdapter(BaseAdapter):
             return await self._filter(input_data, on_progress, on_log)
         elif action == "rename":
             return await self._rename(input_data, on_progress, on_log)
+        elif action == "delete":
+            return await self._delete(input_data, on_progress, on_log)
         elif action == "export":
             return await self._export(input_data, on_progress, on_log)
         else:
@@ -331,6 +334,75 @@ class EngineVAdapter(BaseAdapter):
             return EngineVOutput(
                 success=False,
                 message=f"重命名失败: {type(e).__name__}: {str(e)}"
+            )
+    
+    async def _delete(
+        self,
+        input_data: EngineVInput,
+        on_progress: Optional[Callable[[int, str], None]] = None,
+        on_log: Optional[Callable[[str], None]] = None
+    ) -> EngineVOutput:
+        """删除选中的壁纸文件夹"""
+        if self._service is None:
+            return EngineVOutput(
+                success=False,
+                message="请先扫描工坊目录"
+            )
+        
+        if not input_data.workshop_ids:
+            return EngineVOutput(
+                success=False,
+                message="请指定要删除的壁纸"
+            )
+        
+        try:
+            if on_log:
+                mode = "模拟" if input_data.dry_run else "执行"
+                on_log(f"{mode}删除 {len(input_data.workshop_ids)} 个壁纸")
+            if on_progress:
+                on_progress(10, "准备删除...")
+            
+            success_count, failed_count, results = self._service.delete(
+                input_data.workshop_ids,
+                dry_run=input_data.dry_run
+            )
+            
+            if on_progress:
+                on_progress(80, "处理结果...")
+            
+            if on_log:
+                for r in results:
+                    if r.get('status') == 'error':
+                        on_log(f"  ❌ {r.get('title', r.get('workshop_id'))}: {r.get('message')}")
+                    elif r.get('status') == 'deleted':
+                        on_log(f"  🗑️ 已删除: {r.get('title', r.get('workshop_id'))}")
+                    else:
+                        on_log(f"  📋 计划删除: {r.get('title', r.get('workshop_id'))}")
+            
+            if on_progress:
+                on_progress(100, "删除完成")
+            
+            if on_log:
+                on_log(f"✅ 完成: 成功 {success_count}, 失败 {failed_count}")
+            
+            return EngineVOutput(
+                success=True,
+                message=f"删除完成: 成功 {success_count}, 失败 {failed_count}",
+                success_count=success_count,
+                failed_count=failed_count,
+                data={
+                    'success_count': success_count,
+                    'failed_count': failed_count,
+                    'results': results,
+                }
+            )
+            
+        except Exception as e:
+            if on_log:
+                on_log(f"❌ 删除失败: {str(e)}")
+            return EngineVOutput(
+                success=False,
+                message=f"删除失败: {type(e).__name__}: {str(e)}"
             )
     
     async def _export(
